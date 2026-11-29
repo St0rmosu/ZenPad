@@ -1,0 +1,4 @@
+version: 1
+bundleID: com.lollo.ZenPad
+iconPath: AppIcon.png
+infoPath: Info.plist

@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDisplayName</key>
+    <string>Zen Browser</string>
+    <key>CFBundleName</key>
+    <string>Zen Browser</string>
+    <key>UIApplicationShortcutItems</key>
+    <array>
+        <dict>
+            <key>UIApplicationShortcutItemType</key>
+            <string>com.lollo.ZenPad.newTab</string>
+            <key>UIApplicationShortcutItemTitle</key>
+            <string>Nuova scheda</string>
+            <key>UIApplicationShortcutItemIconSymbolName</key>
+            <string>plus.square.on.square</string>
+        </dict>
+        <dict>
+            <key>UIApplicationShortcutItemType</key>
+            <string>com.lollo.ZenPad.bookmarks</string>
+            <key>UIApplicationShortcutItemTitle</key>
+            <string>Mostra segnalibri</string>
+            <key>UIApplicationShortcutItemIconSymbolName</key>
+            <string>book</string>
+        </dict>
+    </array>
+</dict>
+</plist>

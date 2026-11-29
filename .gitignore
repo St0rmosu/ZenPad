@@ -1,0 +1,11 @@
+.DS_Store
+.build/
+.swiftpm/
+xtool/
+*.ipa
+*.app
+*.dSYM
+*.mobileprovision
+*.p12
+*.cer
+DerivedData/
