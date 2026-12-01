@@ -178,6 +178,13 @@ public struct ContentView: View {
                 ZenFloatingSearchOverlay(state: state, isPresented: $state.isOmnibarFocused)
                     .transition(.opacity.combined(with: .scale(scale: 0.97)))
             }
+            
+            // Zen Glance ("Sguardo") Floating Modal (Long-press touch or Option+Click)
+            if let glanceURL = state.glanceURL {
+                ZenGlanceOverlay(state: state, url: glanceURL)
+                    .zIndex(50)
+                    .transition(.opacity.combined(with: .scale(scale: 0.93)))
+            }
         }
         .ignoresSafeArea(.container, edges: .bottom)
         .preferredColorScheme(state.appearanceMode.colorScheme)

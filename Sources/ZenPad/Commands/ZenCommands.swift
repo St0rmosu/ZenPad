@@ -54,6 +54,9 @@ public struct ZenKeyCommandInstaller: UIViewControllerRepresentable {
             pointerTap.delaysTouchesEnded = false
             pointerTap.delegate = self
             targetView.addGestureRecognizer(pointerTap)
+            // Trackpad/Mouse hover detector -> activates Desktop/Trackpad mode as soon as cursor moves!
+            let pointerHover = UIHoverGestureRecognizer(target: self, action: #selector(handlePointerHover(_:)))
+            targetView.addGestureRecognizer(pointerHover)
         }
         
         public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
@@ -66,6 +69,12 @@ public struct ZenKeyCommandInstaller: UIViewControllerRepresentable {
         
         @objc private func handlePointerInput() {
             state?.setHardwareKeyboardActive(true)
+        }
+        
+        @objc private func handlePointerHover(_ gr: UIHoverGestureRecognizer) {
+            if gr.state == .began || gr.state == .changed {
+                state?.setHardwareKeyboardActive(true)
+            }
         }
         
         override public var keyCommands: [UIKeyCommand]? {
@@ -115,6 +124,7 @@ public struct ZenKeyCommandInstaller: UIViewControllerRepresentable {
             list.append(UIKeyCommand(title: "Scheda Precedente", action: #selector(actPrevTab), input: "[", modifierFlags: [.command, .shift]))
             list.append(UIKeyCommand(title: "Prossima Scheda (Tab)", action: #selector(actNextTab), input: "\t", modifierFlags: .control))
             list.append(UIKeyCommand(title: "Scheda Precedente (Tab)", action: #selector(actPrevTab), input: "\t", modifierFlags: [.control, .shift]))
+            list.append(UIKeyCommand(title: "Chiudi Glance", action: #selector(actEscape), input: UIKeyCommand.inputEscape, modifierFlags: []))
             
             return list
         }
@@ -147,8 +157,15 @@ public struct ZenKeyCommandInstaller: UIViewControllerRepresentable {
         @objc func actNextWs() { state?.nextWorkspace() }
         @objc func actPrevWs() { state?.previousWorkspace() }
         @objc func actNextTab() { state?.nextTab() }
-        @objc func actPrevTab() { state?.previousTab() }
-        @objc func actTabLast() { state?.selectLastTab() }
+        @objc func actPrevTab() { state?.setHardwareKeyboardActive(true); state?.previousTab() }
+        @objc func actTabLast() { state?.setHardwareKeyboardActive(true); state?.selectLastTab() }
+        @objc func actEscape() {
+            if state?.glanceURL != nil {
+                state?.closeGlance()
+            } else if state?.isFindBarOpen == true {
+                state?.clearFindInPage()
+            }
+        }
         
         @objc func actWorkspaceCtrl(_ cmd: UIKeyCommand) {
             if let inp = cmd.input, let n = Int(inp) { state?.switchWorkspace(byIndex: n - 1) }

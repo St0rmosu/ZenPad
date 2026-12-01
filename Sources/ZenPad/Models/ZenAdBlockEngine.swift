@@ -171,6 +171,14 @@ public final class ZenAdBlockEngine: ObservableObject {
             ucc.add(ruleList)
         }
         
+        // Always inject Zen Touch Long-Press Glance script (no iOS native link preview popup)
+        let glanceTouchScript = WKUserScript(
+            source: Self.zenTouchGlanceScript,
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: false
+        )
+        ucc.addUserScript(glanceTouchScript)
+        
         let host = (pageURL ?? webView.url)?.host
         if isAdBlockActive(for: host) && youtubeAdSkipEnabled {
             let ytScript = WKUserScript(
@@ -291,6 +299,72 @@ public final class ZenAdBlockEngine: ObservableObject {
             defaults.set(data, forKey: "zen.userscripts.v1")
         }
     }
+    
+    // Direct touch long-press on links -> opens Zen Glance without iOS native link popup
+    // Option+Click -> opens Zen Glance; Cmd+Option+Click -> opens Split View
+    private static let zenTouchGlanceScript = """
+    (function() {
+        if (typeof window.__zenTouchGlanceEnabled === 'undefined') {
+            window.__zenTouchGlanceEnabled = true;
+        }
+        const s = document.createElement('style');
+        s.textContent = 'a, a * { -webkit-touch-callout: none !important; }';
+        (document.head || document.documentElement).appendChild(s);
+        let timer = null;
+        let triggered = false;
+        let startX = 0, startY = 0;
+        document.addEventListener('touchstart', function(e) {
+            if (!window.__zenTouchGlanceEnabled || e.touches.length !== 1) return;
+            const link = e.target.closest ? e.target.closest('a[href]') : null;
+            if (!link || !link.href || link.href.startsWith('javascript:')) return;
+            triggered = false;
+            startX = e.touches[0].clientX;
+            startY = e.touches[0].clientY;
+            clearTimeout(timer);
+            timer = setTimeout(function() {
+                triggered = true;
+                if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.zenGlance) {
+                    window.webkit.messageHandlers.zenGlance.postMessage({ type: 'touchGlance', url: link.href });
+                }
+            }, 420);
+        }, { passive: true, capture: true });
+        document.addEventListener('touchmove', function(e) {
+            if (!timer || e.touches.length !== 1) return;
+            if (Math.hypot(e.touches[0].clientX - startX, e.touches[0].clientY - startY) > 12) {
+                clearTimeout(timer);
+                timer = null;
+            }
+        }, { passive: true, capture: true });
+        document.addEventListener('touchend', function(e) {
+            clearTimeout(timer);
+            timer = null;
+            if (triggered) {
+                e.preventDefault();
+                e.stopPropagation();
+                triggered = false;
+            }
+        }, { passive: false, capture: true });
+        document.addEventListener('touchcancel', function() {
+            clearTimeout(timer);
+            timer = null;
+            triggered = false;
+        }, { passive: true, capture: true });
+        document.addEventListener('click', function(e) {
+            const link = e.target.closest ? e.target.closest('a[href]') : null;
+            if (!link || !link.href || link.href.startsWith('javascript:')) return;
+            if (e.altKey) {
+                e.preventDefault();
+                e.stopPropagation();
+                if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.zenGlance) {
+                    window.webkit.messageHandlers.zenGlance.postMessage({
+                        type: e.metaKey ? 'split' : 'glance',
+                        url: link.href
+                    });
+                }
+            }
+        }, { passive: false, capture: true });
+    })();
+    """
     
     // uBlock Cosmetic & YouTube Video Ad-Skipper
     private static let uBlockCosmeticAndYouTubeScript = """

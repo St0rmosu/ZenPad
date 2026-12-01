@@ -194,7 +194,7 @@ private struct ZenPersistedState: Codable {
 }
 
 @MainActor
-public class ZenStateManager: NSObject, ObservableObject, WKUIDelegate, WKNavigationDelegate {
+public class ZenStateManager: NSObject, ObservableObject, WKUIDelegate, WKNavigationDelegate, WKScriptMessageHandler {
     public static let shared = ZenStateManager()
     
     // MARK: - Workspaces & Tabs
@@ -214,6 +214,7 @@ public class ZenStateManager: NSObject, ObservableObject, WKUIDelegate, WKNaviga
     @Published public var isOmnibarFocused: Bool = false
     @Published public var isMainMenuOpen: Bool = false
     @Published public var isSiteControlsOpen: Bool = false
+    @Published public var glanceURL: URL? = nil
     @Published public var isFindBarOpen: Bool = false
     @Published public var findQuery: String = ""
     @Published public var pageZoom: Double = 1.0
@@ -674,9 +675,11 @@ public class ZenStateManager: NSObject, ObservableObject, WKUIDelegate, WKNaviga
         config.allowsInlineMediaPlayback = true
         config.allowsPictureInPictureMediaPlayback = allowPiP
         config.mediaTypesRequiringUserActionForPlayback = []
+        config.userContentController.add(self, name: "zenGlance")
         
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.allowsBackForwardNavigationGestures = true
+        webView.allowsLinkPreview = isHardwareKeyboardActive
         webView.uiDelegate = self
         webView.navigationDelegate = self
         ZenAdBlockEngine.shared.apply(to: webView, pageURL: allTabs[tabId]?.url)
@@ -773,15 +776,60 @@ public class ZenStateManager: NSObject, ObservableObject, WKUIDelegate, WKNaviga
         return webView
     }
     
+    // MARK: - WKScriptMessageHandler (Direct Touch Long-Press & Option+Click -> Zen Glance / Split View)
+    public func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.name == "zenGlance" else { return }
+        if let dict = message.body as? [String: Any],
+           let href = dict["url"] as? String,
+           let url = URL(string: href) {
+            let actionType = dict["type"] as? String ?? "glance"
+            if actionType == "split" {
+                promoteGlanceToSplit(url: url)
+            } else if actionType == "touchGlance" {
+                if !isHardwareKeyboardActive {
+                    openGlance(url: url)
+                }
+            } else {
+                openGlance(url: url)
+            }
+        } else if let href = message.body as? String, let url = URL(string: href) {
+            if !isHardwareKeyboardActive {
+                openGlance(url: url)
+            }
+        }
+    }
+    
     // MARK: - WKNavigationDelegate
     public func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @MainActor @Sendable @escaping (WKNavigationActionPolicy) -> Void) {
-        if let url = navigationAction.request.url, url.absoluteString.lowercased().contains(".user.js") {
-            decisionHandler(.cancel)
-            installUserscriptFromURL(url)
-            return
+        if let url = navigationAction.request.url {
+            if url.absoluteString.lowercased().contains(".user.js") {
+                decisionHandler(.cancel)
+                installUserscriptFromURL(url)
+                return
+            }
+            // Cmd + Option + Click (⌘⌥ + Click) opens link directly in Split View
+            // Option + Click (⌥ + Click) opens link in Zen Glance
+            if #available(iOS 18.4, *),
+               navigationAction.navigationType == .linkActivated,
+               navigationAction.modifierFlags.contains(.alternate) {
+                decisionHandler(.cancel)
+                if navigationAction.modifierFlags.contains(.command) {
+                    promoteGlanceToSplit(url: url)
+                } else {
+                    openGlance(url: url)
+                }
+                return
+            }
         }
         decisionHandler(.allow)
     }
+    
+    #if canImport(UIKit)
+    // In Keyboard/Mouse mode (allowsLinkPreview == true), returning nil shows Apple's native Open/Copy/Share menu.
+    public func webView(_ webView: WKWebView, contextMenuConfigurationForElement elementInfo: WKContextMenuElementInfo, completionHandler: @MainActor @Sendable @escaping (UIContextMenuConfiguration?) -> Void) {
+        completionHandler(nil)
+    }
+    #endif
     
     private func installUserscriptFromURL(_ url: URL) {
         Task {
@@ -1385,6 +1433,10 @@ public class ZenStateManager: NSObject, ObservableObject, WKUIDelegate, WKNaviga
                 isTouchDrawerOpen = (sidebarMode != .hidden)
             }
             isHardwareKeyboardActive = active
+            for wv in webViewPool.values {
+                wv.allowsLinkPreview = active
+                wv.evaluateJavaScript("window.__zenTouchGlanceEnabled = \(active ? "false" : "true");", completionHandler: nil)
+            }
         }
     }
     
@@ -1411,6 +1463,39 @@ public class ZenStateManager: NSObject, ObservableObject, WKUIDelegate, WKNaviga
                 wv.reload()
             }
         }
+    }
+    
+    // MARK: - Zen Glance ("Sguardo")
+    public func openGlance(url: URL) {
+        triggerHaptic()
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+            self.glanceURL = url
+        }
+    }
+    
+    public func closeGlance() {
+        withAnimation(.easeOut(duration: 0.18)) {
+            self.glanceURL = nil
+        }
+    }
+    
+    public func promoteGlanceToTab(url: URL) {
+        closeGlance()
+        createTab(url: url, switchToNew: true)
+    }
+    
+    public func promoteGlanceToSplit(url: URL) {
+        closeGlance()
+        if currentWorkspace.activeTabId == nil {
+            createTab(url: url, switchToNew: true)
+            return
+        }
+        let newTab = ZenTab(url: url, title: url.host ?? "Split", isPinned: false, workspaceId: activeWorkspaceId)
+        allTabs[newTab.id] = newTab
+        if let idx = workspaces.firstIndex(where: { $0.id == activeWorkspaceId }) {
+            workspaces[idx].tabIds.append(newTab.id)
+        }
+        splitVertical(secondaryId: newTab.id)
     }
     
     // MARK: - Zoom, Copy URL, Screenshot, Share & Find in Page
@@ -1466,10 +1551,14 @@ public class ZenStateManager: NSObject, ObservableObject, WKUIDelegate, WKNaviga
     
     public func shareActiveURL() {
         guard let tab = activeTab, tab.url.absoluteString != "about:blank" else { return }
+        shareURL(tab.url)
+    }
+    
+    public func shareURL(_ url: URL) {
         #if canImport(UIKit)
         guard let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
               let rootVC = scene.windows.first(where: { $0.isKeyWindow })?.rootViewController else { return }
-        let activity = UIActivityViewController(activityItems: [tab.url], applicationActivities: nil)
+        let activity = UIActivityViewController(activityItems: [url], applicationActivities: nil)
         if let popover = activity.popoverPresentationController {
             popover.sourceView = rootVC.view
             popover.sourceRect = CGRect(x: rootVC.view.bounds.midX, y: 80, width: 1, height: 1)
